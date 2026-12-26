@@ -44,6 +44,7 @@ BASE_COMMIT = "e43132e"
 RELEASE = f"{BASE_REPO}/releases/download/v2.0"
 SPLIT_SEED = 42
 EXTRA_SEEDS = (1, 2)
+SMOKE_TEST = False  # True: one tiny epoch and a few images, only to check that everything runs
 IMG_SIZE = 224
 CLASSES = ["bacterial_spot", "early_blight", "healthy", "late_blight", "leaf_mold",
            "mosaic_virus", "septoria_spot", "spider_mites", "yellow_leaf_curl"]
@@ -89,6 +90,8 @@ def patch_training_script(src, backbone, manifest_dir):
         "random.seed(RUN_SEED); np.random.seed(RUN_SEED)\n"
         "torch.manual_seed(RUN_SEED); torch.cuda.manual_seed_all(RUN_SEED)\n"
         "optimizer = torch.optim.AdamW(")
+    if SMOKE_TEST:
+        src = replace_once(src, "EPOCHS = 10\n", "EPOCHS = 1\n").replace("per_class_budget=2400", "per_class_budget=128")
     return replace_once(src, cfg["stop_before"], "raise SystemExit(0)\n" + cfg["stop_before"])
 
 
@@ -440,6 +443,12 @@ def main():
     if counts != expected:
         raise RuntimeError(f"Holdouts differ from v2.0: expected {expected}")
     val = {k: [{**r, "path": inputs.resolve(r["path"])} for r in v] for k, v in validation_pools(manifest).items()}
+
+    if SMOKE_TEST:
+        def few(recs):
+            return recs[::max(1, len(recs) // 40)]
+        holdouts, val = {k: few(v) for k, v in holdouts.items()}, {k: few(v) for k, v in val.items()}
+        legacy = few(legacy)
 
     logits, soups = collections.defaultdict(dict), {}
     for bb, cfg in BACKBONES.items():

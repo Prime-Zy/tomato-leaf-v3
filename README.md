@@ -50,7 +50,7 @@ in the original repository in every row. All numbers are in [`rescored_v2.csv`](
 
 It needs a Kaggle account with GPU access and internet turned on for the notebook.
 
-1. Replace `KAGGLE_USERNAME` in `kernel-metadata.json`.
+1. Put your own Kaggle username in the `id` in `kernel-metadata.json`.
 2. Run `kaggle kernels push -p . --accelerator NvidiaTeslaT4`.
 
 One v2.0 training run took about 50 to 65 minutes on two T4 GPUs, and this trains four.
