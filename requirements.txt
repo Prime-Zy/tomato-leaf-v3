@@ -1,0 +1,9 @@
+torch
+torchvision
+timm
+open_clip_torch
+scikit-learn
+matplotlib
+numpy
+pillow
+pytest
