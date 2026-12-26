@@ -16,6 +16,18 @@ which is only read (pinned to commit `e43132e`) and never changed.
 | BioCLIP ViT-B/16 | 68.32% |
 | DINOv2 + BioCLIP, 50/50 | **69.55%** |
 
+### v2.0 re-scored, no new training
+
+| DINOv2 + BioCLIP | Mean over five unseen datasets |
+|---|---:|
+| Original crop, one view (our rerun of the published 69.55%) | 69.45% |
+| Fixed crop, one view | 69.69% |
+| Fixed crop, eight views | 69.94% |
+
+Eight views add 0.25 points (95% interval -0.24 to +0.76), so that gain is not statistically clear.
+These runs used the released checkpoints on a CPU. The `plan-doc` column uses the eight-view predictions saved
+in the original repository in every row. All numbers are in [`rescored_v2.csv`](rescored_v2.csv).
+
 ## What changes
 
 1. **More runs, same model size.** Each backbone is trained twice more. Only the data order and augmentation
