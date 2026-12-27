@@ -1,0 +1,56 @@
+import ast
+
+import numpy as np
+import pytest
+
+import test_run_v3 as t
+import run_v3 as v3
+import run_v4 as v4
+
+
+@t.needs_v2
+@pytest.mark.parametrize("name", list(v4.MODELS))
+@pytest.mark.parametrize("all_data", [False, True])
+def test_recipe_is_unchanged_apart_from_size_and_photos(name, all_data):
+    new = v4.patch_large(t.source(v4.MODELS[name]["base"]), name, "/manifest", "/tmp/data.json", all_data)
+    ast.parse(new)
+    for setting in ("EPOCHS = 10", "BACKBONE_LR = 3.5e-5", "LABEL_SMOOTH = 0.08", "SUPCON_WEIGHT = 0.15"):
+        assert setting in new
+    assert f"IMG_SIZE = {v4.MODELS[name]['size']}" in new
+    assert "FREEZE_BLOCKS = 12" in new and ("Added" in new) == all_data
+    assert new.index("VAL_POOLS['val_web']") > new.index("VAL_POOLS = {")
+    if all_data:
+        assert new.index("Added") < new.index("def build_balanced_epoch_list")
+
+
+@t.needs_v2
+@pytest.mark.parametrize("web", [0, 100, 1000])
+def test_epoch_keeps_its_size_with_web_photos(web):
+    src = v4.patch_large(t.source("dinov2"), "dinov2", "/manifest", "/tmp/data.json", True)
+    body = src[src.index("def build_balanced_epoch_list"):]
+    body = body[:body.index("return epoch_items") + len("return epoch_items")]
+    pools = {"TRAIN_balanced_orig": 3000, "TRAIN_CCMT_Ghana": 500, "NEW_Web": web}
+    scope = {"random": v3.random, "collections": v3.collections, "CLS_TO_IDX": v3.IDX, "BLIGHT_MERGED": -1, "VIRAL_MERGED": -3,
+             "TRAIN_POOLS": {d: [{"label": c, "d": d} for c in range(9) for _ in range(n)] for d, n in pools.items()}}
+    exec(body, scope)
+    items = scope["build_balanced_epoch_list"](1)
+    assert len(items) == 9 * 2400
+    assert sum(r["d"] == "NEW_Web" for r in items) == 9 * min(600, int(2.5 * web))
+    assert sum(r["d"] == "TRAIN_CCMT_Ghana" for r in items) == 9 * 816
+
+
+def test_relative_depth_learning_rate_matches():
+    assert v4.LAYER_DECAY ** 11 == pytest.approx(0.80 ** 5.5, rel=1e-2)
+
+
+def test_clean_manifest_drops_only_listed_training_photos():
+    m = {"TRAIN_a": [{"path": "x"}, {"path": "y"}], "HOLDOUT_b": [{"path": "x"}]}
+    assert v4.clean_manifest(m, ["x"]) == {"TRAIN_a": [{"path": "y"}], "HOLDOUT_b": [{"path": "x"}]}
+    with pytest.raises(RuntimeError):
+        v4.clean_manifest(m, ["z"])
+
+
+def test_ensemble_is_chosen_on_validation_accuracy():
+    good, bad = np.eye(9), np.roll(np.eye(9), 1, 1) * 3
+    assert v4.choose_ensemble({"a": good, "b": bad}, list(range(9))) == ("a",)
+    assert v4.choose_ensemble({"a": good, "b": good}, list(range(9))) == ("a", "b")

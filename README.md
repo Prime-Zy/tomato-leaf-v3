@@ -6,9 +6,26 @@ training data, backbones, model size or training hyperparameters.
 This is separate from the [original v2.0 repository](https://github.com/Ziad-irl/tomato-leaf-disease-classification),
 which is only read (pinned to commit `e43132e`) and never changed.
 
-## Result
+## PlantDoc scores below are inflated (found 27 December 2026)
 
-All ensembles are DINOv2 + BioCLIP, 50/50. Accuracy is the mean over five datasets the models never saw in training.
+The v2.0 training set still contains altered copies (rotated, cropped, padded) of `plan-doc` test photos: 836 training
+photos match 451 of the 746 PlantDoc tomato photos. The released v2.0 BioCLIP model scores 79.8% on the test photos
+that have a copy in training and 50.5% on the others. Every `plan-doc` number in the v3 results, and the five-dataset
+means that include it, should be read with that in mind. No copies of the Cameroon photos were found.
+
+## v4: a new model for PlantDoc (training in progress)
+
+`run_v4.py` trains three larger pretrained models (BioCLIP 2 ViT-L/14, DINOv2 ViT-L/14, DINOv3 ViT-L/16) twice: on the
+cleaned v2.0 photos (`old_data`), and on those plus new public photos (`all_data`). The first shows the effect of the
+model, the second the effect of the data. PlantWild, Eng-2026 E2 and Taiwan are training data in `all_data`, so they are
+no longer test sets there. `v4_data.json` lists the removed copies, the 282 web photos used to choose the epoch and the
+ensemble, and the new training photos. `plan-doc` and Cameroon are scored once, at the end.
+
+    python make_v4_kernel.py all_data OUT_DIR   # writes a one-file Kaggle kernel
+
+## Result of v3
+
+All ensembles are DINOv2 + BioCLIP, 50/50. Accuracy is the mean over five test datasets (see the note on `plan-doc` above).
 
 | | Mean | plan-doc | FieldPlant (Cameroon) | PlantWild | Eng-2026 E2 (South Asia) | Taiwan |
 |---|---:|---:|---:|---:|---:|---:|
