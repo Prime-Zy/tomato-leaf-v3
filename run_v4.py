@@ -61,6 +61,7 @@ def patch_large(src, name, manifest_dir, data_json, variant):
         src = v3.replace_once(src, "IMG_SIZE = 224 ", f"IMG_SIZE = {cfg['size']} ")
     else:
         src = v3.replace_once(src, 'MODEL_ID = "hf-hub:imageomics/bioclip"', 'MODEL_ID = "hf-hub:imageomics/bioclip-2"')
+        src = v3.replace_once(src, "if text_protos is not None else 512", "if text_protos is not None else 768")
     src = v3.replace_once(src, "FREEZE_BLOCKS = 6", f"FREEZE_BLOCKS = {FROZEN}")
     src = v3.replace_once(src, "LAYER_DECAY = 0.80", f"LAYER_DECAY = {LAYER_DECAY}")
     src = v3.replace_once(src, "lid = int(m.group(1)) if m else 11", f"lid = int(m.group(1)) if m else {BLOCKS - 1}")
@@ -102,6 +103,9 @@ def patch_large(src, name, manifest_dir, data_json, variant):
     if variant == "restructured":
         src = v3.replace_once(src, "target_field = int(per_class_budget * 0.34)",
                               f"target_field = int(per_class_budget * {FIELD_SHARE})")
+    if SMOKE_TEST:  # reach the weight averaging within the single epoch of a test run
+        src = v3.replace_once(src, "if ep >= 5 and (step_i", "if ep >= 1 and (step_i")
+        src = v3.replace_once(src, "if swad_sd is not None and ep >= 7:", "if swad_sd is not None and ep >= 1:")
     return src
 
 
@@ -235,7 +239,9 @@ def main(work="/kaggle/working", here=os.path.dirname(os.path.abspath(__file__))
             src = patch_large(f.read(), m, manifest_dir, data_json, VARIANT)
         with open(os.path.join(out, "train.py"), "w", encoding="utf-8") as f:
             f.write(src)
-        subprocess.run([sys.executable, "-u", "train.py"], cwd=out, check=True)
+        if subprocess.run([sys.executable, "-u", "train.py"], cwd=out).returncode:
+            print(f"FAILED {m}: training stopped, continuing with the other models", flush=True)
+            continue
         model = LargeModel(m).to(device)
         model.load_state_dict(v3.load_state(os.path.join(out, base_cfg["ckpt"])))
         probs[m] = {k: predict(model, r, base_cfg["norm"], cfg["size"], device) for k, r in sets.items()}
@@ -243,11 +249,13 @@ def main(work="/kaggle/working", here=os.path.dirname(os.path.abspath(__file__))
         del model
         torch.cuda.empty_cache()
 
+    if not probs:
+        raise RuntimeError("No model finished training")
     labels = {k: [r["label"] for r in recs] for k, recs in sets.items()}
     with open(os.path.join(work, "scored_photos.json"), "w", encoding="utf-8") as f:
         json.dump({k: [[r["path"], r["label"]] for r in recs] for k, recs in sets.items()}, f)
     chosen = choose_ensemble({m: p["web_val"] for m, p in probs.items()}, labels["web_val"])
-    for title, names in [("chosen " + "+".join(chosen), chosen)] + [(m, (m,)) for m in MODELS]:
+    for title, names in [("chosen " + "+".join(chosen), chosen)] + [(m, (m,)) for m in probs]:
         acc = {k: 100 * v3.region_hits(np.mean([probs[m][k] for m in names], 0), labels[k]).mean() for k in TESTS}
         print(f"RESULT {VARIANT} {title:36s}", *(f"{k}={a:.2f}" for k, a in acc.items()), flush=True)
 

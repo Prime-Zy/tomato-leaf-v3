@@ -1,9 +1,13 @@
 import ast
+import copy
 import json
+import math
 import os
+import re
 
 import numpy as np
 import pytest
+import torch
 
 import test_run_v3 as t
 import run_v3 as v3
@@ -40,6 +44,34 @@ def test_epoch_keeps_its_size_with_web_photos(web, variant, field):
     assert len(items) == 9 * 2400
     assert sum(r["d"] == "NEW_Web" for r in items) == 9 * min(600, int(2.5 * web))
     assert sum(r["d"] == "TRAIN_CCMT_Ghana" for r in items) == 9 * field
+
+
+@t.needs_v2
+@pytest.mark.parametrize("name", list(v4.MODELS))
+def test_averaged_weights_fit_the_evaluation_model(name):
+    """Build the training, weight averaging and inference models from the patched script and pass the weights along."""
+    src = v4.patch_large(t.source(v4.MODELS[name]["base"]), name, "/manifest", "/tmp/data.json", "restructured")
+    cls = "DGCosineBioCLIP" if name == "bioclip" else "DGCosineDINOv2"
+    body = src[src.index(f"class {cls}"):]
+    body = body[:body.index("\ndef ")]
+    scope = {"nn": torch.nn, "F": torch.nn.functional, "torch": torch, "math": math, "re": re, "FREEZE_BLOCKS": 12,
+             "IMG_SIZE": v4.MODELS[name]["size"], "MODEL_NAME": v4.MODELS[name]["timm"], "copy": copy}
+    if name == "bioclip":  # open_clip cannot build on the meta device
+        import open_clip
+        visual = open_clip.create_model("ViT-L-14").visual
+    else:
+        import timm
+        scope["timm"] = timm
+    with torch.device("cpu" if name == "bioclip" else "meta"):
+        exec(body, scope)
+        if name == "bioclip":
+            trained = scope[cls](visual, text_protos=torch.zeros(9, 768))
+            averaged = scope[cls](copy.deepcopy(visual), text_protos=None, num_classes=9, freeze_blocks=0)
+        else:
+            trained = scope[cls](pretrained=False)
+            averaged = scope[cls](scope["MODEL_NAME"], num_classes=9, pretrained=False, freeze_blocks=0)
+        averaged.load_state_dict(trained.state_dict(), strict=True, assign=True)
+        v4.LargeModel(name).load_state_dict(averaged.state_dict(), strict=True, assign=True)
 
 
 def test_relative_depth_learning_rate_matches():
