@@ -7,12 +7,15 @@ Three larger pretrained models are trained with the v2.0 losses, augmentation an
 
   VARIANT "old_data"  the v2.0 training photos only
   VARIANT "all_data"  the same photos plus the new sets listed in v4_data.json
+  VARIANT "restructured"  all_data, with the v2.0 photos sorted: wrong labels removed, and the real
+                      field photos moved out of the lab pool so that they are seen more often
 
 Both variants train on the same cleaned old photos, so old_data against v2.0 shows the effect of
 the model and all_data against old_data shows the effect of the new photos.
 
 v4_data.json holds
   drop_old   v2.0 training photos that are copies of PlantDoc, Cameroon or web validation photos
+  mislabelled_old, repeats_old, field_old   used by "restructured" only
   web_val    web photos kept out of training; they choose the epoch and the ensemble
   extra      new training photos, already without copies of any test or validation photo
 PlantDoc and Cameroon are scored once, after the ensemble has been chosen on web_val.
@@ -37,6 +40,7 @@ BLOCKS, FROZEN = 24, 12
 # learning rate at the same relative depth in a 24-block model.
 LAYER_DECAY = round(0.80 ** 0.5, 4)
 WEB_PER_CLASS = 600  # web photos per class and epoch, on top of the v2.0 field share (816 of 2400)
+FIELD_SHARE = 0.50  # "restructured" only; 0.34 in v2.0
 TESTS = ("plan_doc", "FieldPlant_crop")
 
 MODELS = {
@@ -46,7 +50,7 @@ MODELS = {
 }
 
 
-def patch_large(src, name, manifest_dir, data_json, all_data):
+def patch_large(src, name, manifest_dir, data_json, variant):
     cfg = MODELS[name]
     src = v3.patch_training_script(src, cfg["base"], manifest_dir)
     if cfg["timm"]:
@@ -77,7 +81,7 @@ def patch_large(src, name, manifest_dir, data_json, all_data):
                           "s_mean = v4_score(s_accs); print('  SWAD web validation', round(s_accs['val_web'], 4))")
     src = v3.replace_once(src, '    row["swad_mean_val_acc"] = None\n',
                           '    row["swad_mean_val_acc"] = None\n    print("  RAW web validation", round(accs["val_web"], 4))\n')
-    if all_data:
+    if variant != "old_data":
         src = v3.replace_once(
             src, "class RandomJPEGCompression:",
             "for i, (name, recs) in enumerate(sorted(V4['extra'].items())):\n"
@@ -95,6 +99,9 @@ def patch_large(src, name, manifest_dir, data_json, all_data):
             "        per_class_lab = per_class_budget - n_web\n")
         src = v3.replace_once(src, "rem_lab = max(0, per_class_budget - used_field)",
                               "rem_lab = max(0, per_class_lab - used_field)")
+    if variant == "restructured":
+        src = v3.replace_once(src, "target_field = int(per_class_budget * 0.34)",
+                              f"target_field = int(per_class_budget * {FIELD_SHARE})")
     return src
 
 
@@ -156,12 +163,16 @@ def choose_ensemble(val_probs, labels):
 
 def resolve_records(files, inputs):
     """{"owner/slug": {class: [paths]}} to training records, checking that every photo is there."""
-    recs = [{"path": os.path.join(inputs.dataset(ds.split("/")[1]), p), "label": v3.IDX[c], "bbox": None}
+    recs = [{"path": os.path.join(inputs.dataset(ds.split("/")[1]), p), "label": v3.VIRAL if c == "viral" else v3.IDX[c], "bbox": None}
             for ds, by_class in files.items() for c, paths in by_class.items() for p in paths]
     missing = [r["path"] for r in recs if not os.path.isfile(r["path"])]
     if missing:
         raise FileNotFoundError(f"{len(missing)} photos missing, for example {missing[0]}")
     return recs
+
+
+def manifest_paths(files):
+    return [f"/kaggle/input/datasets/{ds}/{p}" for ds, by_class in files.items() for ps in by_class.values() for p in ps]
 
 
 def clean_manifest(manifest, drop):
@@ -198,6 +209,10 @@ def main(work="/kaggle/working", here=os.path.dirname(os.path.abspath(__file__))
     inputs = v3.Inputs("/kaggle/input")
     data = {"web_val": resolve_records(spec["web_val"], inputs),
             "extra": {k: resolve_records(d, inputs) for k, d in spec["extra"].items()}}
+    drop = set(spec["drop_old"])
+    if VARIANT == "restructured":
+        data["extra"]["OLD_Field"] = resolve_records(spec["field_old"], inputs)
+        drop |= {*spec["mislabelled_old"], *spec["repeats_old"], *manifest_paths(spec["field_old"])}
     if SMOKE_TEST:
         data["web_val"] = data["web_val"][::8]
     data_json, manifest_dir = "/tmp/v4_resolved.json", "/tmp/v4_manifest"
@@ -205,7 +220,7 @@ def main(work="/kaggle/working", here=os.path.dirname(os.path.abspath(__file__))
         json.dump(data, f)
     os.makedirs(manifest_dir, exist_ok=True)
     with gzip.open(os.path.join(manifest_dir, name), "wt") as f:
-        json.dump(clean_manifest(manifest, spec["drop_old"]), f)
+        json.dump(clean_manifest(manifest, drop), f)
 
     tests = {"plan_doc": v3.plan_doc_records(inputs), "FieldPlant_crop": v3.fieldplant_records(inputs)}
     if SMOKE_TEST:
@@ -217,7 +232,7 @@ def main(work="/kaggle/working", here=os.path.dirname(os.path.abspath(__file__))
         out = os.path.join(work, f"{m}_{VARIANT}")
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(base, base_cfg["script"]), encoding="utf-8") as f:
-            src = patch_large(f.read(), m, manifest_dir, data_json, VARIANT == "all_data")
+            src = patch_large(f.read(), m, manifest_dir, data_json, VARIANT)
         with open(os.path.join(out, "train.py"), "w", encoding="utf-8") as f:
             f.write(src)
         subprocess.run([sys.executable, "-u", "train.py"], cwd=out, check=True)

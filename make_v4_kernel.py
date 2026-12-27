@@ -5,7 +5,7 @@ import os
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument("variant", choices=["old_data", "all_data"])
+ap.add_argument("variant", choices=["old_data", "all_data", "restructured"])
 ap.add_argument("out")
 ap.add_argument("--smoke", action="store_true")
 args = ap.parse_args()

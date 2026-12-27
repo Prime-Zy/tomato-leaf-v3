@@ -1,4 +1,6 @@
 import ast
+import json
+import os
 
 import numpy as np
 import pytest
@@ -10,23 +12,24 @@ import run_v4 as v4
 
 @t.needs_v2
 @pytest.mark.parametrize("name", list(v4.MODELS))
-@pytest.mark.parametrize("all_data", [False, True])
-def test_recipe_is_unchanged_apart_from_size_and_photos(name, all_data):
-    new = v4.patch_large(t.source(v4.MODELS[name]["base"]), name, "/manifest", "/tmp/data.json", all_data)
+@pytest.mark.parametrize("variant", ["old_data", "all_data", "restructured"])
+def test_recipe_is_unchanged_apart_from_size_and_photos(name, variant):
+    new = v4.patch_large(t.source(v4.MODELS[name]["base"]), name, "/manifest", "/tmp/data.json", variant)
     ast.parse(new)
     for setting in ("EPOCHS = 10", "BACKBONE_LR = 3.5e-5", "LABEL_SMOOTH = 0.08", "SUPCON_WEIGHT = 0.15"):
         assert setting in new
     assert f"IMG_SIZE = {v4.MODELS[name]['size']}" in new
-    assert "FREEZE_BLOCKS = 12" in new and ("Added" in new) == all_data
+    assert "FREEZE_BLOCKS = 12" in new and ("Added" in new) == (variant != "old_data")
     assert new.index("VAL_POOLS['val_web']") > new.index("VAL_POOLS = {")
-    if all_data:
+    if variant != "old_data":
         assert new.index("Added") < new.index("def build_balanced_epoch_list")
 
 
 @t.needs_v2
 @pytest.mark.parametrize("web", [0, 100, 1000])
-def test_epoch_keeps_its_size_with_web_photos(web):
-    src = v4.patch_large(t.source("dinov2"), "dinov2", "/manifest", "/tmp/data.json", True)
+@pytest.mark.parametrize("variant, field", [("all_data", 816), ("restructured", 1200)])
+def test_epoch_keeps_its_size_with_web_photos(web, variant, field):
+    src = v4.patch_large(t.source("dinov2"), "dinov2", "/manifest", "/tmp/data.json", variant)
     body = src[src.index("def build_balanced_epoch_list"):]
     body = body[:body.index("return epoch_items") + len("return epoch_items")]
     pools = {"TRAIN_balanced_orig": 3000, "TRAIN_CCMT_Ghana": 500, "NEW_Web": web}
@@ -36,7 +39,7 @@ def test_epoch_keeps_its_size_with_web_photos(web):
     items = scope["build_balanced_epoch_list"](1)
     assert len(items) == 9 * 2400
     assert sum(r["d"] == "NEW_Web" for r in items) == 9 * min(600, int(2.5 * web))
-    assert sum(r["d"] == "TRAIN_CCMT_Ghana" for r in items) == 9 * 816
+    assert sum(r["d"] == "TRAIN_CCMT_Ghana" for r in items) == 9 * field
 
 
 def test_relative_depth_learning_rate_matches():
@@ -54,3 +57,10 @@ def test_ensemble_is_chosen_on_validation_accuracy():
     good, bad = np.eye(9), np.roll(np.eye(9), 1, 1) * 3
     assert v4.choose_ensemble({"a": good, "b": bad}, list(range(9))) == ("a",)
     assert v4.choose_ensemble({"a": good, "b": good}, list(range(9))) == ("a", "b")
+
+
+def test_restructured_lists_do_not_overlap():
+    with open(os.path.join(os.path.dirname(v4.__file__), "v4_data.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    parts = [d["drop_old"], d["mislabelled_old"], d["repeats_old"], v4.manifest_paths(d["field_old"])]
+    assert sum(map(len, parts)) == len(set().union(*parts))

@@ -21,6 +21,11 @@ model, the second the effect of the data. PlantWild, Eng-2026 E2 and Taiwan are 
 no longer test sets there. `v4_data.json` lists the removed copies, the 282 web photos used to choose the epoch and the
 ensemble, and the new training photos. `plan-doc` and Cameroon are scored once, at the end.
 
+A third variant, `restructured`, also sorts the v2.0 photos. 1,325 wilted plants labelled `bacterial_spot` are removed,
+3,533 real field photos are moved out of the lab pool and shown more often (at most three versions of each photo), and
+1,526 greenhouse photos of an unnamed virus, labelled `mosaic_virus` before, count half as mosaic and half as leaf curl.
+The field photos were found with a classifier on image features and checked by eye on samples, not one by one.
+
     python make_v4_kernel.py all_data OUT_DIR   # writes a one-file Kaggle kernel
 
 ## Result of v3
