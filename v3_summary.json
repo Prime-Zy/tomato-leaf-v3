@@ -1,0 +1,32 @@
+{
+  "primary_comparison": "v3 ensemble minus v2.0 ensemble, both with the fixed crop",
+  "gain_points": 0.88,
+  "ci95_points": [
+    0.05,
+    1.72
+  ],
+  "soups": {
+    "bioclip": {
+      "members": [
+        "seed1"
+      ],
+      "val": 0.9163026213704504,
+      "solo_val": {
+        "seed42_released": 0.9120997711580966,
+        "seed1": 0.9163026213704504,
+        "seed2": 0.9040123645200915
+      }
+    },
+    "dinov2": {
+      "members": [
+        "seed2"
+      ],
+      "val": 0.8487363870979697,
+      "solo_val": {
+        "seed42_released": 0.8434588000503733,
+        "seed1": 0.8433410820686522,
+        "seed2": 0.8487363870979697
+      }
+    }
+  }
+}
