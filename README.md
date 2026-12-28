@@ -41,11 +41,18 @@ Three-model ensembles (BioCLIP 2-L + DINOv2-L + DINOv3-L). The variant and the e
 | Model | Web validation | plan-doc (743) | plan-doc, 283 photos without a copy in the v2.0 training set | Cameroon crops |
 |---|---|---|---|---|
 | v2.0 DINOv2 + BioCLIP | 50.0 | inflated by copies | 53.4 | 58.35 |
+| v4 `old_data` (DINOv2-L + DINOv3-L chosen) | 52.48 | 56.39 | 48.4 | **73.85** |
 | v4 `all_data` | 71.28 | 67.16 | 63.6 | 56.17 |
 | **v4 `restructured` (chosen)** | **74.11** | **66.22** | **62.9** | **63.44** |
 
 The gain over v2.0 on the 283 photos is 9.5 points (95% interval 3.2 to 16.3). The weakest class on plan-doc is
-septoria spot (42% right), mostly read as bacterial spot or early blight. `team` and `old_data` are still to be scored.
+septoria spot (42% right), mostly read as bacterial spot or early blight. The `team`
+variant (DINOv2-L only) reached 68.44 on web validation against 72.34 for `restructured`, so it is not used.
+
+**Model or data?** With the cleaned old photos only, the larger models do not beat v2.0 on the 283 photos (48.4 against
+53.4, 95% interval of the difference -9.9 to -0.4; v2.0 was trained with copies of other test photos, so this is not a
+fully even comparison). Adding and restructuring the data gains 9.8 points on plan-doc (5.8 to 13.9) and 14.5 on the 283
+photos (7.8 to 20.8). It costs about 10 points on Cameroon, where more healthy and leaf curl leaves are read as mosaic.
 
 ## Result of v3
 
