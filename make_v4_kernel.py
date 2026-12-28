@@ -7,9 +7,10 @@ import os
 import re
 
 ap = argparse.ArgumentParser()
-ap.add_argument("variant", choices=["old_data", "all_data", "restructured"])
+ap.add_argument("variant", choices=["old_data", "all_data", "restructured", "team"])
 ap.add_argument("out")
 ap.add_argument("--smoke", action="store_true")
+ap.add_argument("--models", nargs="+", default=["bioclip", "dinov2", "dinov3"])
 args = ap.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
 
@@ -22,12 +23,15 @@ def read(name):
 v4 = read("run_v4.py")
 v4, n = re.subn(r'(?m)^VARIANT = .*$', f'VARIANT = "{args.variant}"', v4)
 v4, m = re.subn(r"(?m)^SMOKE_TEST = .*$", f"SMOKE_TEST = {args.smoke}", v4)
-assert n == m == 1
+v4, k = re.subn(r"(?m)^TRAIN_MODELS = .*$", f"TRAIN_MODELS = {tuple(args.models)}", v4)
+assert n == m == k == 1
 files = {n: read(n) for n in ("run_v3.py", "v4_data.json")}
 files["run_v4.py"] = v4
 meta = json.loads(read("kernel-metadata.json"))
 spec = json.loads(files["v4_data.json"])
 used = {ds for part in (spec["web_val"], *spec["extra"].values()) for ds in part}
+if args.variant == "team":
+    meta["kernel_sources"] = [meta["id"].split("/")[0] + "/tomato-master-pick"]
 meta["dataset_sources"] += sorted(used - set(meta["dataset_sources"]))
 
 # Kaggle refuses scripts over 1 MB, so the files are compressed.

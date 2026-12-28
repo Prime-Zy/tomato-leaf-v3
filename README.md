@@ -26,6 +26,12 @@ A third variant, `restructured`, also sorts the v2.0 photos. 1,325 wilted plants
 1,526 greenhouse photos of an unnamed virus, labelled `mosaic_virus` before, count half as mosaic and half as leaf curl.
 The field photos were found with a classifier on image features and checked by eye on samples, not one by one.
 
+A fourth variant, `team`, is `restructured` built from the team's full-size "master" dataset: 3,530 old field photos are
+replaced by their full-size originals (up to 640 px instead of 256 px copies) and 693 field photos that were not in v2.0 are
+added. Of the 4,820 extra leaf photos in "master", 792 were dropped as copies of test or validation photos; most of the
+rest are laboratory photos or versions of photos already in the set. The photos are private, so only file names are listed
+here, and the kernel reads them from the output of a private Kaggle kernel.
+
     python make_v4_kernel.py all_data OUT_DIR   # writes a one-file Kaggle kernel
 
 ## Result of v3

@@ -7,6 +7,8 @@ Three larger pretrained models are trained with the v2.0 losses, augmentation an
 
   VARIANT "old_data"  the v2.0 training photos only
   VARIANT "all_data"  the same photos plus the new sets listed in v4_data.json
+  VARIANT "team"      restructured, with the field photos taken from the team's full-size "master" dataset
+                      and the extra field photos found there
   VARIANT "restructured"  all_data, with the v2.0 photos sorted: wrong labels removed, and the real
                       field photos moved out of the lab pool so that they are seen more often
 
@@ -15,6 +17,7 @@ the model and all_data against old_data shows the effect of the new photos.
 
 v4_data.json holds
   drop_old   v2.0 training photos that are copies of PlantDoc, Cameroon or web validation photos
+  field_team  photos in the output of the tomato-master-pick kernel, used by "team" only
   mislabelled_old, repeats_old, field_old   used by "restructured" only
   web_val    web photos kept out of training; they choose the epoch and the ensemble
   extra      new training photos, already without copies of any test or validation photo
@@ -26,6 +29,7 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 
 import numpy as np
 import torch
@@ -34,6 +38,7 @@ import run_v3 as v3
 
 VARIANT = "all_data"
 SMOKE_TEST = False
+TRAIN_MODELS = ("bioclip", "dinov2", "dinov3")
 SEED = 42
 BLOCKS, FROZEN = 24, 12
 # The base models have 12 blocks and a decay of 0.80. The square root keeps the same
@@ -100,7 +105,7 @@ def patch_large(src, name, manifest_dir, data_json, variant):
             "        per_class_lab = per_class_budget - n_web\n")
         src = v3.replace_once(src, "rem_lab = max(0, per_class_budget - used_field)",
                               "rem_lab = max(0, per_class_lab - used_field)")
-    if variant == "restructured":
+    if variant in ("restructured", "team"):
         src = v3.replace_once(src, "target_field = int(per_class_budget * 0.34)",
                               f"target_field = int(per_class_budget * {FIELD_SHARE})")
     if SMOKE_TEST:  # reach the weight averaging within the single epoch of a test run
@@ -175,6 +180,15 @@ def resolve_records(files, inputs):
     return recs
 
 
+def team_records(files, root="/kaggle/input", out="/tmp/master_pick"):
+    """Unpack the photos saved by the tomato-master-pick kernel and return them as training records."""
+    packed = next(os.path.join(d, "master_pick.zip") for d, _, fs in os.walk(root) if "master_pick.zip" in fs)
+    with zipfile.ZipFile(packed) as z:
+        z.extractall(out, [p for paths in files.values() for p in paths])
+    return [{"path": os.path.join(out, p), "label": v3.VIRAL if c == "viral" else v3.IDX[c], "bbox": None}
+            for c, paths in files.items() for p in paths]
+
+
 def manifest_paths(files):
     return [f"/kaggle/input/datasets/{ds}/{p}" for ds, by_class in files.items() for ps in by_class.values() for p in ps]
 
@@ -214,8 +228,9 @@ def main(work="/kaggle/working", here=os.path.dirname(os.path.abspath(__file__))
     data = {"web_val": resolve_records(spec["web_val"], inputs),
             "extra": {k: resolve_records(d, inputs) for k, d in spec["extra"].items()}}
     drop = set(spec["drop_old"])
-    if VARIANT == "restructured":
-        data["extra"]["OLD_Field"] = resolve_records(spec["field_old"], inputs)
+    if VARIANT in ("restructured", "team"):
+        data["extra"]["OLD_Field"] = (resolve_records(spec["field_old"], inputs) if VARIANT == "restructured"
+                                      else team_records(spec["field_team"]))
         drop |= {*spec["mislabelled_old"], *spec["repeats_old"], *manifest_paths(spec["field_old"])}
     if SMOKE_TEST:
         data["web_val"] = data["web_val"][::8]
@@ -231,7 +246,8 @@ def main(work="/kaggle/working", here=os.path.dirname(os.path.abspath(__file__))
         tests = {k: r[::max(1, len(r) // 40)] for k, r in tests.items()}
     sets = {"web_val": data["web_val"], **tests}
     probs = {}
-    for m, cfg in MODELS.items():
+    for m in TRAIN_MODELS:
+        cfg = MODELS[m]
         base_cfg = v3.BACKBONES[cfg["base"]]
         out = os.path.join(work, f"{m}_{VARIANT}")
         os.makedirs(out, exist_ok=True)

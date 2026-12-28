@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import zipfile
 
 import numpy as np
 import pytest
@@ -16,7 +17,7 @@ import run_v4 as v4
 
 @t.needs_v2
 @pytest.mark.parametrize("name", list(v4.MODELS))
-@pytest.mark.parametrize("variant", ["old_data", "all_data", "restructured"])
+@pytest.mark.parametrize("variant", ["old_data", "all_data", "restructured", "team"])
 def test_recipe_is_unchanged_apart_from_size_and_photos(name, variant):
     new = v4.patch_large(t.source(v4.MODELS[name]["base"]), name, "/manifest", "/tmp/data.json", variant)
     ast.parse(new)
@@ -31,7 +32,7 @@ def test_recipe_is_unchanged_apart_from_size_and_photos(name, variant):
 
 @t.needs_v2
 @pytest.mark.parametrize("web", [0, 100, 1000])
-@pytest.mark.parametrize("variant, field", [("all_data", 816), ("restructured", 1200)])
+@pytest.mark.parametrize("variant, field", [("all_data", 816), ("restructured", 1200), ("team", 1200)])
 def test_epoch_keeps_its_size_with_web_photos(web, variant, field):
     src = v4.patch_large(t.source("dinov2"), "dinov2", "/manifest", "/tmp/data.json", variant)
     body = src[src.index("def build_balanced_epoch_list"):]
@@ -96,3 +97,13 @@ def test_restructured_lists_do_not_overlap():
         d = json.load(f)
     parts = [d["drop_old"], d["mislabelled_old"], d["repeats_old"], v4.manifest_paths(d["field_old"])]
     assert sum(map(len, parts)) == len(set().union(*parts))
+
+
+def test_team_photos_are_unpacked_with_their_labels(tmp_path):
+    (tmp_path / "in").mkdir()
+    with zipfile.ZipFile(tmp_path / "in" / "master_pick.zip", "w") as z:
+        z.writestr("healthy/a.jpg", b"a")
+        z.writestr("mosaic_virus/b.jpg", b"b")
+    recs = v4.team_records({"healthy": ["healthy/a.jpg"], "viral": ["mosaic_virus/b.jpg"]}, tmp_path / "in", tmp_path / "out")
+    assert [r["label"] for r in recs] == [v3.IDX["healthy"], v3.VIRAL]
+    assert all(os.path.isfile(r["path"]) for r in recs)
