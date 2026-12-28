@@ -34,6 +34,19 @@ here, and the kernel reads them from the output of a private Kaggle kernel.
 
     python make_v4_kernel.py all_data OUT_DIR   # writes a one-file Kaggle kernel
 
+## Result of v4 so far (28 Dec 2026)
+
+Three-model ensembles (BioCLIP 2-L + DINOv2-L + DINOv3-L). The variant and the ensemble were chosen on the 282 web photos.
+
+| Model | Web validation | plan-doc (743) | plan-doc, 283 photos without a copy in the v2.0 training set | Cameroon crops |
+|---|---|---|---|---|
+| v2.0 DINOv2 + BioCLIP | 50.0 | inflated by copies | 53.4 | 58.35 |
+| v4 `all_data` | 71.28 | 67.16 | 63.6 | 56.17 |
+| **v4 `restructured` (chosen)** | **74.11** | **66.22** | **62.9** | **63.44** |
+
+The gain over v2.0 on the 283 photos is 9.5 points (95% interval 3.2 to 16.3). The weakest class on plan-doc is
+septoria spot (42% right), mostly read as bacterial spot or early blight. `team` and `old_data` are still to be scored.
+
 ## Result of v3
 
 All ensembles are DINOv2 + BioCLIP, 50/50. Accuracy is the mean over five test datasets (see the note on `plan-doc` above).
