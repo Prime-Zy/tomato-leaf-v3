@@ -1,0 +1,5 @@
+{"title":"Tomato Leaf v5 Full Training","gpus":[
+[["--name","dinov3l","--backbone","vit_large_patch16_dinov3.lvd1689m","--size","320","--batch","16","--lr","5e-5","--layer-decay","0.88","--checkpointing","--epochs","1000","--minutes","330","--test"],
+ ["--name","dinov3b","--epochs","1000","--minutes","150","--test"]],
+[["--name","dinov2l","--backbone","vit_large_patch14_reg4_dinov2.lvd142m","--size","322","--batch","16","--lr","5e-5","--layer-decay","0.88","--checkpointing","--epochs","1000","--minutes","270","--test"],
+ ["--name","bioclip2","--backbone","hf-hub:imageomics/bioclip-2","--size","224","--batch","32","--lr","5e-5","--layer-decay","0.88","--checkpointing","--epochs","1000","--minutes","210","--test"]]]}

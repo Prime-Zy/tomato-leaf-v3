@@ -46,6 +46,10 @@ SETTING_SHARE = {"web": 0.35, "field": 0.40, "lab": 0.25}
 MAX_REPEAT = {"web": 4, "field": 3, "lab": 1}
 OTHER_CLASS_WEIGHT = 0.4   # classes that are not scored are drawn less often
 UNCERTAIN_SHARE = 0.05
+# Models trained on part of these two sources still disagree with most of the labels of the other part
+# (43% and 37% right, against 76 to 85% for the other large field sources), and leaving them out raised the
+# accuracy on the other field photos from 73.1% to 77.2%. They are not used for training and reported on their own.
+DOUBTFUL = ("vidyawaykule real images", "smartagrotech")
 
 
 # --------------------------------------------------------------------------- photos
@@ -297,9 +301,10 @@ def scores(logits, photos):
 def val_report(logits, photos):
     out = {}
     for s in ("web", "field", "lab"):
-        k = [i for i, r in enumerate(photos) if r["setting"] == s]
-        if k:
-            out[s] = scores(logits[k], [photos[i] for i in k])
+        for name, doubtful in ((s, False), (s + "_doubtful", True)):
+            k = [i for i, r in enumerate(photos) if r["setting"] == s and (r["source"] in DOUBTFUL) == doubtful]
+            if k:
+                out[name] = scores(logits[k], [photos[i] for i in k])
     return out
 
 
@@ -319,6 +324,7 @@ def main():
     ap.add_argument("--layer-decay", type=float, default=0.8)
     ap.add_argument("--ema", type=float, default=0.999)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--skip-sources", nargs="*", default=DOUBTFUL, help="leave these sources out of training")
     ap.add_argument("--minutes", type=float, default=1e9, help="shorten the schedule to end within this time")
     ap.add_argument("--checkpointing", action="store_true")
     ap.add_argument("--workers", type=int, default=2)
@@ -336,6 +342,8 @@ def main():
         clean = json.load(f)
     data = load_records(find_dir(a.input, "metadata.csv"), clean)
     aux, folders = load_aux(os.path.join(find_dir(a.input, "classes.txt"), "images"), clean) if a.aux else ([], [])
+    for k in ("train", "uncertain"):
+        data[k] = [r for r in data[k] if r["source"] not in a.skip_sources]
     if a.no_weights:
         data["val"] = data["val"][::100]
     n_classes = len(TOMATO) + len(folders)
@@ -346,10 +354,6 @@ def main():
     tf = train_transform(a.size, net.norm)
     print(a.name, {k: len(v) for k, v in data.items()}, "other crops", len(aux), "classes", n_classes, flush=True)
 
-    def log_val(ep):
-        r = val_report(predict(net, data["val"], a.size, device, workers=a.workers), data["val"])
-        print(f"VAL {a.name} epoch {ep}", *(f"{s}={100 * v[0]:.2f} loss={v[1]:.3f} n={v[2]}" for s, v in r.items()), flush=True)
-
     progress, step, start = 0.0, 0, time.time()
     for ep in range(1, a.epochs + 1):
         photos = epoch_photos(data["train"], data["uncertain"], aux, a.epoch_size, a.aux, rng)
@@ -357,6 +361,7 @@ def main():
                             drop_last=True, pin_memory=device.type == "cuda", worker_init_fn=lambda w: random.seed(a.seed * 1000 + ep * 10 + w))
         per_step = 1 / (a.epochs * len(loader))
         net.train()
+        t1 = time.time()
         losses, done = [], False
         for i, (x, y) in enumerate(loader):
             # The schedule follows whichever ends first: the planned steps or the time limit.
@@ -387,17 +392,17 @@ def main():
                 sd = net.state_dict()
                 torch._foreach_lerp_(list(ema.values()), [sd[k] for k in ema], 1 - d)
         print(f"{a.name} epoch {ep} loss {torch.stack(losses).mean().item() if losses else 0:.3f} progress {progress:.2f} "
-              f"minutes {(time.time() - t0) / 60:.1f}", flush=True)
+              f"photos/s {len(losses) * a.batch / (time.time() - t1):.0f} minutes {(time.time() - t0) / 60:.1f}", flush=True)
         if done:
             break
     net.load_state_dict(ema, strict=False)
-    log_val("final (averaged weights)")
     sets = {"val": data["val"]}
     if a.test:
         sets.update(plantdoc=data["test_plantdoc"], cameroon=data["test_cameroon"])
         if a.no_weights:
-            sets = {k: v[:4] for k, v in sets.items()}
+            sets = {k: v if k == "val" else v[:4] for k, v in sets.items()}
     out = {k: predict(net, v, a.size, device, workers=a.workers).astype(np.float32) for k, v in sets.items()}
+    print(f"VAL {a.name}", *(f"{s}={100 * v[0]:.2f} loss={v[1]:.3f} n={v[2]}" for s, v in val_report(out["val"], data["val"]).items()), flush=True)
     os.makedirs(a.out, exist_ok=True)
     np.savez_compressed(os.path.join(a.out, f"logits_{a.name}.npz"), **out)
     with open(os.path.join(a.out, "photos.json"), "w", encoding="utf-8") as f:
