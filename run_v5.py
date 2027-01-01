@@ -15,6 +15,7 @@ Accuracy counts the ten classes of the earlier versions, so the numbers can be c
 """
 import argparse
 import csv
+import hashlib
 import io
 import json
 import math
@@ -57,26 +58,35 @@ def find_dir(root, marker):
     for d, dirs, files in os.walk(root, followlinks=True):
         if marker in files or marker in dirs:
             return d
-        if d.count(os.sep) - root.count(os.sep) > 5:
+        if d.count(os.sep) - root.count(os.sep) > 7:
             dirs.clear()
     raise FileNotFoundError(marker)
+
+
+def table_hash(rows):
+    """Fingerprint of the photo table, so that a changed dataset version is noticed."""
+    keys = ("file", "split", "class", "setting", "source", "labels_in_sources")
+    return hashlib.sha256("\n".join(sorted(",".join(r[k] for k in keys) for r in rows)).encode()).hexdigest()
 
 
 def load_records(root, clean):
     """Every photo of the dataset as {path, split, setting, source, labels}; labels is a list of class numbers."""
     drop, as_lab, out = set(clean["drop"]), set(clean["as_lab"]), defaultdict(list)
     with open(os.path.join(root, "metadata.csv"), encoding="utf-8") as f:
-        for r in csv.DictReader(f):
-            if r["file"] in drop:
-                continue
-            if r["split"] == "uncertain":
-                names = GROUPS.get(r["class"]) or (re.split(r"[^a-z_]+", r["labels_in_sources"]) if r["class"] == "two_different_labels" else [])
-            else:
-                names = GROUPS.get(r["class"], [r["class"]])
-            labels = [TOMATO.index(n) for n in names if n in TOMATO]
-            if labels:
-                out[r["split"]].append({"path": os.path.join(root, r["file"]), "labels": labels, "source": r["source"],
-                                        "setting": "lab" if r["file"] in as_lab else r["setting"]})
+        rows = list(csv.DictReader(f))
+    if "sha256" in clean and table_hash(rows) != clean["sha256"]:
+        raise RuntimeError("The dataset has changed since its photos were checked for copies of the test photos")
+    for r in rows:
+        if r["file"] in drop:
+            continue
+        if r["split"] == "uncertain":
+            names = GROUPS.get(r["class"]) or (re.split(r"[^a-z_]+", r["labels_in_sources"]) if r["class"] == "two_different_labels" else [])
+        else:
+            names = GROUPS.get(r["class"], [r["class"]])
+        labels = [TOMATO.index(n) for n in names if n in TOMATO]
+        if labels:
+            out[r["split"]].append({"path": os.path.join(root, r["file"]), "labels": labels, "source": r["source"],
+                                    "setting": "lab" if r["file"] in as_lab else r["setting"]})
     return out
 
 
