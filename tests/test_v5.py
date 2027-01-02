@@ -66,3 +66,14 @@ def test_layer_learning_rates_grow_towards_the_head():
     b = net.vit.blocks
     assert lr[id(net.vit.patch_embed.proj.weight)] < lr[id(b[0].attn.qkv.weight)] < lr[id(b[11].attn.qkv.weight)] < lr[id(net.head.weight)]
     assert len(lr) == len(list(net.parameters()))
+
+
+def test_plantdoc_folds_keep_scenes_together_and_balance_classes():
+    photos = [{**photo(c, "web", i), "scene": f"{c}{i // 3}"} for c in ("healthy", "late_blight") for i in range(90)]
+    fold = v5.plantdoc_folds(photos)
+    by_scene = {}
+    for r, f in zip(photos, fold):
+        by_scene.setdefault(r["scene"], set()).add(f)
+    assert all(len(f) == 1 for f in by_scene.values()) and fold == v5.plantdoc_folds(photos)
+    n = [sum(r["labels"][0] == v5.TOMATO.index("healthy") and f == k for r, f in zip(photos, fold)) for k in range(5)]
+    assert max(n) - min(n) <= 3

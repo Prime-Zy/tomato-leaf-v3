@@ -128,3 +128,24 @@ Results are written to `v3_results.csv` and `v3_summary.json`, and the models to
 git clone https://github.com/Ziad-irl/tomato-leaf-disease-classification /tmp/base_v2
 pytest
 ```
+
+## v5: trained on Tomato Leaf Master v3
+
+`run_v5.py` trains on the team's Tomato Leaf Master v3 dataset (21 classes, version 1). Recipe tests on the validation
+photos led to: 320 px, no photos of other crops, and two sources with doubtful labels ("vidyawaykule real images" and
+"smartagrotech") left out. DINOv3-L + BioCLIP 2-L was chosen on the validation photos, then scored once.
+
+| Model | Validation web (278) | Validation field (368) | PlantDoc (743) | Cameroon leaves (413) |
+|---|---|---|---|---|
+| **v5 DINOv3-L + BioCLIP 2-L (chosen)** | 75.18 | 88.59 | **65.95** | **41.40** |
+| v5 DINOv3-L | 72.66 | 86.68 | 67.03 | 50.12 |
+| v5 DINOv2-L | 70.14 | 85.33 | 66.22 | 60.05 |
+| v5 BioCLIP 2-L | 73.74 | 86.96 | 64.74 | 35.59 |
+| v5 DINOv3-B | 68.71 | 82.88 | 66.22 | 46.73 |
+| v4 restructured (three models) | | | 66.22 | 63.44 |
+
+v5 did not improve on v4: PlantDoc is the same (difference -0.1 points, 95% interval -3.0 to 2.7) and Cameroon is much
+lower. Healthy Cameroon leaves are often read as early blight or mosaic virus, and curled leaves as other diseases.
+
+`v5_plan_plantdoc.json` measures what PlantDoc's own photos add (five parts cut by scene). Its numbers answer a
+different question and must not be mixed with the table above.

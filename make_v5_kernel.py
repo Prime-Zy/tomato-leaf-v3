@@ -17,7 +17,7 @@ for n in ("run_v5.py", "v5_data.json"):
 owner = "abdelrhmankhegazy"
 meta = {"id": f"{owner}/{plan['title'].lower().replace(' ', '-')}", "title": plan["title"], "code_file": "kernel.py",
         "language": "python", "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_internet": True,
-        "machine_shape": "NvidiaTeslaT4", "competition_sources": [], "kernel_sources": [],
+        "machine_shape": "NvidiaTeslaT4", "competition_sources": [], "kernel_sources": plan.get("kernels", []),
         "dataset_sources": [f"{owner}/tomato-leaf-master-v3/1", "mariaboukhelf/plantwild"]}
 os.makedirs(sys.argv[2], exist_ok=True)
 with open(os.path.join(sys.argv[2], "kernel-metadata.json"), "w", encoding="utf-8") as f:

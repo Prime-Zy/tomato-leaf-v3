@@ -10,6 +10,11 @@ What differs from v4
   photos are drawn per class, then per setting (web, field, lab), then per source
   weights are averaged over the training steps (EMA), so no epoch has to be picked
 
+--fold K --init v5_NAME.pth measures something else: how well the model does on PlantDoc photos after also
+learning from other PlantDoc photos. PlantDoc is cut into five parts by scene. Each run starts from a model that
+never saw PlantDoc, trains on four parts (half of the photos it sees) and is scored on the fifth.
+Those numbers must not be compared with the ones of models that never train on PlantDoc.
+
 Validation uses the val folder only. The PlantDoc and Cameroon tests are read only with --test.
 Accuracy counts the ten classes of the earlier versions, so the numbers can be compared with v4.
 """
@@ -86,7 +91,7 @@ def load_records(root, clean):
         labels = [TOMATO.index(n) for n in names if n in TOMATO]
         if labels:
             out[r["split"]].append({"path": os.path.join(root, r["file"]), "labels": labels, "source": r["source"],
-                                    "setting": "lab" if r["file"] in as_lab else r["setting"]})
+                                    "setting": "lab" if r["file"] in as_lab else r["setting"], "scene": r["scene_id"]})
     return out
 
 
@@ -98,6 +103,24 @@ def load_aux(root, clean):
             if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp")) and f"plantwild/images/{d}/{f}" not in drop:
                 out.append({"path": os.path.join(root, d, f), "labels": [len(TOMATO) + i], "setting": "web", "source": "aux"})
     return out, folders
+
+
+def plantdoc_folds(photos, n=5, seed=0):
+    """Fold number of every photo. Photos of one scene stay together and every fold gets its share of each class."""
+    scenes = defaultdict(list)
+    for i, r in enumerate(photos):
+        scenes[r["scene"]].append(i)
+    order = sorted(scenes)
+    random.Random(seed).shuffle(order)
+    order.sort(key=lambda s: -len(scenes[s]))
+    count, fold = defaultdict(int), [0] * len(photos)
+    for s in order:
+        labels = [photos[i]["labels"][0] for i in scenes[s]]
+        best = min(range(n), key=lambda f: (sum(count[f, c] for c in labels), sum(count[f, c] for c in range(len(TOMATO)))))
+        for i, c in zip(scenes[s], labels):
+            fold[i] = best
+            count[best, c] += 1
+    return fold
 
 
 def cycle(pool, n, rng):
@@ -336,6 +359,8 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--skip-sources", nargs="*", default=DOUBTFUL, help="leave these sources out of training")
     ap.add_argument("--minutes", type=float, default=1e9, help="shorten the schedule to end within this time")
+    ap.add_argument("--init", default="", help="file name of a trained model to start from")
+    ap.add_argument("--fold", type=int, default=-1, help="train on the other PlantDoc parts and predict this one")
     ap.add_argument("--checkpointing", action="store_true")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--test", action="store_true", help="also save predictions for PlantDoc and Cameroon")
@@ -357,7 +382,16 @@ def main():
     if a.no_weights:
         data["val"] = data["val"][::100]
     n_classes = len(TOMATO) + len(folders)
+    held_out, own = [], []
+    if a.fold >= 0:
+        part = plantdoc_folds(data["test_plantdoc"])
+        held_out = [i for i, f in enumerate(part) if f == a.fold]
+        own = [r for r, f in zip(data["test_plantdoc"], part) if f != a.fold]
     net = Net(a.backbone, a.size, n_classes, not a.no_weights, checkpointing=a.checkpointing).to(device)
+    if a.init:
+        saved = torch.load(os.path.join(find_dir(a.input, a.init), a.init), map_location="cpu", weights_only=True)
+        missing = net.load_state_dict({k: v.float() for k, v in saved["model"].items()}, strict=False).missing_keys
+        assert not [k for k in missing if k in dict(net.named_parameters())], missing
     ema = {k: v.detach().clone() for k, v in net.state_dict().items() if v.is_floating_point()}
     opt = torch.optim.AdamW(param_groups(net, a.lr, a.head_lr, a.layer_decay))
     scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
@@ -366,7 +400,10 @@ def main():
 
     progress, step, start = 0.0, 0, time.time()
     for ep in range(1, a.epochs + 1):
-        photos = epoch_photos(data["train"], data["uncertain"], aux, a.epoch_size, a.aux, rng)
+        photos = epoch_photos(data["train"], data["uncertain"], aux, a.epoch_size // (2 if own else 1), a.aux, rng)
+        if own:
+            photos += cycle(own, a.epoch_size // 2, rng)
+            rng.shuffle(photos)
         loader = DataLoader(TrainSet(photos, tf, n_classes), batch_size=a.batch, shuffle=False, num_workers=a.workers,
                             drop_last=True, pin_memory=device.type == "cuda", worker_init_fn=lambda w: random.seed(a.seed * 1000 + ep * 10 + w))
         per_step = 1 / (a.epochs * len(loader))
@@ -407,16 +444,23 @@ def main():
             break
     net.load_state_dict(ema, strict=False)
     sets = {"val": data["val"]}
-    if a.test:
+    if a.fold >= 0:
+        sets = {"plantdoc": [data["test_plantdoc"][i] for i in held_out],
+                "cameroon": [r for r in data["test_cameroon"] if len(r["labels"]) == 1]}
+    elif a.test:
         sets.update(plantdoc=data["test_plantdoc"], cameroon=data["test_cameroon"])
         if a.no_weights:
             sets = {k: v if k == "val" else v[:4] for k, v in sets.items()}
     out = {k: predict(net, v, a.size, device, workers=a.workers).astype(np.float32) for k, v in sets.items()}
-    print(f"VAL {a.name}", *(f"{s}={100 * v[0]:.2f} loss={v[1]:.3f} n={v[2]}" for s, v in val_report(out["val"], data["val"]).items()), flush=True)
+    if "val" in out:
+        print(f"VAL {a.name}", *(f"{s}={100 * v[0]:.2f} loss={v[1]:.3f} n={v[2]}" for s, v in val_report(out["val"], data["val"]).items()), flush=True)
     os.makedirs(a.out, exist_ok=True)
     np.savez_compressed(os.path.join(a.out, f"logits_{a.name}.npz"), **out)
-    with open(os.path.join(a.out, "photos.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(a.out, f"photos_{a.name}.json" if a.fold >= 0 else "photos.json"), "w", encoding="utf-8") as f:
         json.dump({k: [["/".join(r["path"].split("/")[-4:]), r["labels"], r["setting"], r["source"]] for r in v] for k, v in sets.items()}, f)
+    if a.fold >= 0:
+        print(f"DONE {a.name} minutes {(time.time() - t0) / 60:.1f}", flush=True)
+        return
     torch.save({"model": {k: v.half().cpu() for k, v in ema.items()}, "tomato_classes": TOMATO, "other_classes": folders,
                 "args": vars(a)}, os.path.join(a.out, f"v5_{a.name}.pth"))
     print(f"DONE {a.name} minutes {(time.time() - t0) / 60:.1f}", flush=True)
